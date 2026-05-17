@@ -136,7 +136,7 @@ impl IngestionPipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapters::claude_code::{ClaudeCodeAdapter, ParseResult};
+    use crate::adapters::claude_code::ClaudeCodeAdapter;
     use crate::pricing::PricingTable;
     use crate::project_resolver::ProjectResolver;
     use std::sync::{Arc, Mutex};

@@ -82,7 +82,7 @@ pub fn read_timeline(
     cursor: Option<&Cursor>,
     page_size: u64,
 ) -> Result<EventPage, DbError> {
-    let page_size = page_size.min(MAX_PAGE_SIZE).max(1);
+    let page_size = page_size.clamp(1, MAX_PAGE_SIZE);
 
     // Build dynamic WHERE clause. We accumulate (sql_fragment, value) pairs.
     let mut where_clauses: Vec<&str> = Vec::new();
