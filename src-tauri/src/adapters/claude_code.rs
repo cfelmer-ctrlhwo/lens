@@ -23,6 +23,7 @@ use crate::event_id::derive_event_id;
 use crate::pricing::PricingTable;
 use crate::project_resolver::ProjectResolver;
 use chrono::{DateTime, Utc};
+use std::sync::{Arc, RwLock};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -59,6 +60,16 @@ pub trait Adapter {
     /// (success/partial/failure) or one Fatal. V1.1 may add session_started
     /// events for in-progress sessions.
     fn parse(&self, source_path: &Path) -> Vec<ParseResult>;
+
+    /// Returns true if this adapter can parse the given source path.
+    /// Default: claims every path. This preserves V1 single-adapter pipeline
+    /// behavior and keeps test/mock adapters working without modification.
+    /// Adapters that share a pipeline with other adapters MUST override this
+    /// to match only their own source paths (e.g., ClaudeCodeAdapter matches
+    /// `~/.claude/projects/`, CodexAdapter matches `~/.codex/sessions/`).
+    fn handles_path(&self, _source_path: &Path) -> bool {
+        true
+    }
 }
 
 /// Result of parsing one source record. Clone is required for the ingestion
@@ -88,14 +99,66 @@ pub enum ParseResult {
 // Claude Code adapter
 // ============================================================
 
+/// Claude Code session adapter.
+///
+/// Holds its `ProjectResolver` and `PricingTable` behind `Arc<RwLock<>>` so a
+/// single shared instance can be mutated at runtime by the YAML hot-reload
+/// watcher (lib.rs) without restarting Lens. `parse()` snapshots both via
+/// `clone()` at entry — locks are released before the work begins, so the
+/// watcher's brief write lock never blocks ingestion of an in-flight file.
 pub struct ClaudeCodeAdapter {
-    pub project_resolver: ProjectResolver,
-    pub pricing: PricingTable,
+    project_resolver: Arc<RwLock<ProjectResolver>>,
+    pricing: Arc<RwLock<PricingTable>>,
+}
+
+impl ClaudeCodeAdapter {
+    /// Construct with owned values. Wraps each in its own `Arc<RwLock<>>` —
+    /// use this when the adapter does NOT need to share state with other
+    /// adapters or a watcher. Most tests use this constructor.
+    pub fn new(project_resolver: ProjectResolver, pricing: PricingTable) -> Self {
+        Self {
+            project_resolver: Arc::new(RwLock::new(project_resolver)),
+            pricing: Arc::new(RwLock::new(pricing)),
+        }
+    }
+
+    /// Construct from pre-shared `Arc<RwLock<>>` handles. Use this in
+    /// production so multiple adapters (ClaudeCodeAdapter + CodexAdapter)
+    /// AND the YAML watcher all refer to the same resolver/pricing instance.
+    pub fn with_shared(
+        project_resolver: Arc<RwLock<ProjectResolver>>,
+        pricing: Arc<RwLock<PricingTable>>,
+    ) -> Self {
+        Self { project_resolver, pricing }
+    }
+
+    /// Snapshot the current ProjectResolver. Lock is released immediately.
+    /// `ProjectResolver` derives `Clone` and is cheap (small Vec<String tuples>).
+    fn resolver_snapshot(&self) -> ProjectResolver {
+        self.project_resolver
+            .read()
+            .expect("project_resolver lock poisoned")
+            .clone()
+    }
+
+    /// Snapshot the current PricingTable. Same logic as `resolver_snapshot`.
+    fn pricing_snapshot(&self) -> PricingTable {
+        self.pricing
+            .read()
+            .expect("pricing lock poisoned")
+            .clone()
+    }
 }
 
 impl Adapter for ClaudeCodeAdapter {
     fn tool_name(&self) -> &'static str {
         "claude-code"
+    }
+
+    fn handles_path(&self, source_path: &Path) -> bool {
+        source_path
+            .to_string_lossy()
+            .contains("/.claude/projects/")
     }
 
     fn parse(&self, source_path: &Path) -> Vec<ParseResult> {
@@ -174,10 +237,13 @@ impl ClaudeCodeAdapter {
         let cwd = entries
             .iter()
             .find_map(|e| e.get("cwd").and_then(|c| c.as_str()).map(String::from));
+        // Snapshot the resolver ONCE at the top of aggregate so we don't hold
+        // the read lock for the entire parse (or take it twice).
+        let resolver = self.resolver_snapshot();
         let project = cwd
             .as_deref()
-            .map(|c| self.project_resolver.resolve(c))
-            .or_else(|| Some(self.project_resolver.fallback().to_string()));
+            .map(|c| resolver.resolve(c))
+            .or_else(|| Some(resolver.fallback().to_string()));
 
         // --- gitBranch: top-level on most entries (bonus signal, used as tag) ---
         let git_branch = entries.iter().find_map(|e| {
@@ -364,9 +430,10 @@ impl ClaudeCodeAdapter {
         };
 
         // --- Cost ---
+        let pricing = self.pricing_snapshot();
         let (cost, cost_source) = match (&model, tokens_in, tokens_out) {
             (Some(m), ti, to) if ti > 0 || to > 0 => (
-                self.pricing.lookup_cost("anthropic", m, ti, to),
+                pricing.lookup_cost("anthropic", m, ti, to),
                 Some(CostSource::LogParse),
             ),
             (None, _, _) => {
@@ -608,10 +675,7 @@ mod tests {
     use crate::project_resolver::ProjectResolver;
 
     fn test_adapter() -> ClaudeCodeAdapter {
-        ClaudeCodeAdapter {
-            project_resolver: ProjectResolver::empty(),
-            pricing: PricingTable::empty(),
-        }
+        ClaudeCodeAdapter::new(ProjectResolver::empty(), PricingTable::empty())
     }
 
     /// Build a minimal valid Claude Code JSONL fixture as a string.

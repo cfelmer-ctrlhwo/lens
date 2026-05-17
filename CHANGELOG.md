@@ -4,18 +4,47 @@ All notable changes to Lens. Format follows [Keep a Changelog](https://keepachan
 
 ## [Unreleased]
 
+(empty — next changes land here)
+
+## [0.1.0] — 2026-05-17
+
+**First public release.** Pulls together the V1 build-complete milestone (originally tracked as `[0.1.0-alpha]` on 2026-05-14) plus the V1.x adapter expansion + hot-reload work shipped on Saturday 2026-05-17. Validated end-to-end on 433 real events (274 Claude Code + 159 Codex). This is the artifact the Homebrew formula activates against.
+
 ### Added
-- **Codex CLI adapter** (when Lane A lands) — second tool support beyond Claude Code.
-- **GitHub Actions CI** (when Lane B lands) — macOS build, cargo test, frontend type-check on push + PR.
-- **Homebrew tap formula** (when Lane B lands) — placeholder Ruby formula at `Formula/lens.rb`; activates on first GitHub Release.
-- **Auto-refresh on backfill complete** — Tauri backend emits `lens:backfill-complete` event when ingestion finishes; React frontend listens and refetches timeline + counters immediately, no 2s status-poll delay.
-- **User-editable config from app data dir** — `projects.yaml` and `pricing.yaml` are bootstrapped into `~/Library/Application Support/com.cfelmer.lens/` on first launch. Edit them there for project-mapping and per-model cost overrides. Restart to pick up changes (V1.x will add hot-reload).
-- **Strict Tauri CSP** — `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: https://asset.localhost; connect-src ipc: http://ipc.localhost 'self'; font-src 'self' data:`. Closes the /cso audit's only hardening recommendation.
+
+#### Adapters & ingestion (V1.x)
+- **Codex CLI adapter wired into the ingestion pipeline.** Lens now backfills `~/.codex/sessions/**/*.jsonl` in addition to `~/.claude/projects/`. Added `defaults_for_claude_code_and_codex()` constructor in `PipelineConfig`.
+- **Path-based adapter dispatch** via a new `handles_path()` method on the `Adapter` trait (default impl returns `true` for backward compat). ClaudeCodeAdapter claims `/.claude/projects/`, CodexAdapter claims `/.codex/sessions/`. Replaces `adapters.first()` hardcoding so multiple adapters can share one pipeline without parse-noise.
+- **Codex session provenance extraction.** Adapter pulls `originator`, `source`, and `cli_version` from the `session_meta` entry and exposes them as `codex.originator` / `codex.source` / `codex.cli_version` on the event's `extra` field. `originator: codex_exec` (subprocess invocations, typically by Claude Code) is also flagged via `codex.spawned_via_shell: true` so the UI can later annotate "via claude-code" and surface dual-charge cost accounting (parent + subprocess each cost real API tokens).
+- **Modern Codex token format support.** The current Codex CLI (>= ~0.110) reports token counts in `payload.type=="token_count"` → `payload.info.total_token_usage.{input_tokens, output_tokens}` (cumulative — last value wins, do NOT sum). Adapter now tries this format first, falls back to legacy per-message `payload.usage` for older Codex sessions.
+
+#### Configuration
+- **YAML hot-reload** via `notify-rs` watcher on the app data dir. Edit `projects.yaml` or `pricing.yaml` — Lens re-loads within 200ms (debounced), no restart needed. Both adapters share `Arc<RwLock<>>`-wrapped instances; `parse()` snapshots via `clone()` so the watcher's brief write lock never blocks in-flight file ingestion. Bad YAML edits are non-fatal: parse errors keep the previous value in memory + log a WARN.
+- **OpenAI pricing entries** for `gpt-5`, `gpt-5-codex`, `gpt-5.1-codex`, `gpt-4o`, `gpt-4.1`, `o3`, `o4-mini`. Unlocks real cost computation across 159 Codex sessions that previously showed `$0.00`.
+
+#### V2 vision
+- **`docs/v2-vision.md`** — strategic doc capturing the V2 thesis (Lens as observation + suggestion brain on top of Composio agent-orchestrator + Ollama), the smoke-test validation summary, and the picked UI direction. Read this first when planning V2 build work.
+- **`design/v2-suggestions-panel/`** — design exploration record. Four HTML variants (ambient inline, right drawer, patterns tab, toast + inbox) using Lens's actual CSS tokens + real morning-briefing pattern data. Picked: variant A (ambient inline). All variants + comparison board preserved for future reference.
+
+#### Inherited from 0.1.0-alpha milestone (also in this release)
+- **Codex CLI adapter** (Lane A parallel build, commit `dec7740`) — first second-tool support. JSONL and JSON file format handling, dedup by payload ID, status detection.
+- **GitHub Actions CI** (Lane B, commit `9452191`) — macOS-14 build, cargo test, frontend type-check on push + PR. SHA-pinned actions.
+- **Homebrew tap formula** at `Formula/lens.rb` — placeholder Ruby formula, activates on this first GitHub Release.
+- **Auto-refresh on backfill complete** — Tauri backend emits `lens:backfill-complete`, React frontend listens + refetches without waiting for 2s poll.
+- **User-editable config bootstrap** — `projects.yaml` and `pricing.yaml` written to `~/Library/Application Support/com.cfelmer.lens/` on first launch.
+- **Strict Tauri CSP** — `default-src 'self'; ...`. Closes the only /cso hardening recommendation.
 
 ### Changed
-- Repository moved to `github.com/cfelmer-ctrlhwo/lens` (was tentatively `cfelmer/lens` in scaffolding). Cargo.toml and README updated. Homebrew install command is `brew install cfelmer-ctrlhwo/lens/lens` once the tap is published.
+- Repository at `github.com/cfelmer-ctrlhwo/lens`. Homebrew install (post-release): `brew install cfelmer-ctrlhwo/lens/lens`.
+- `notify` promoted from `[dev-dependencies]` to `[dependencies]` (was dev-only for V1; production-needed for V1.x hot-reload).
 
-## [0.1.0] — 2026-05-14 (initial alpha)
+### Build context
+- 18 commits on `main` since 0.1.0-alpha.
+- 129 unit + integration tests passing (up from 122 in alpha). +7 new dispatch + originator + token-format + V2 lock-in tests.
+- 0 cargo warnings.
+- Live validation: 433 events ingested (274 Claude Code + 159 Codex), `codex.originator` distribution: 151× `codex_exec` (94% — shell-spawned, almost certainly Claude Code), 7× `Codex Desktop`, 1× `codex_vscode`.
+
+## [0.1.0-alpha] — 2026-05-14 (V1 build-complete milestone)
 
 First runnable release of Lens. Not yet shipped to users; this is the internal "V1 build complete" milestone. The app launches, ingests real Claude Code session logs from `~/.claude/projects/**/*.jsonl`, and renders them in a virtualized timeline. Smoke-tested against 97 of Clay's real session files.
 
@@ -76,3 +105,4 @@ First runnable release of Lens. Not yet shipped to users; this is the internal "
 
 [Unreleased]: https://github.com/cfelmer-ctrlhwo/lens/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/cfelmer-ctrlhwo/lens/releases/tag/v0.1.0
+[0.1.0-alpha]: https://github.com/cfelmer-ctrlhwo/lens/compare/3eb96a1...v0.1.0

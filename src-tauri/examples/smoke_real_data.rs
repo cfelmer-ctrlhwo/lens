@@ -50,10 +50,7 @@ fn main() {
     println!("Sampling {} of {} candidates for parse pass...", sample.len(), candidates.len());
     println!();
 
-    let adapter = ClaudeCodeAdapter {
-        project_resolver: ProjectResolver::empty(),
-        pricing: PricingTable::empty(),
-    };
+    let adapter = ClaudeCodeAdapter::new(ProjectResolver::empty(), PricingTable::empty());
 
     let mut ok_count = 0_usize;
     let mut recoverable_count = 0_usize;

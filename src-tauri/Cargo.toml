@@ -31,10 +31,13 @@ sha2 = "0.11.0"
 serde_yml = "0.0.12"
 thiserror = "2.0.18"
 rusqlite = { version = "0.39.0", features = ["bundled", "chrono"] }
+# notify: production dep — powers the YAML hot-reload watcher in lib.rs.
+# Previously dev-only because V1 backfill-on-launch didn't need filesystem
+# events; V1.x watch mode + hot-reload moved it to required.
+notify = "8"
 
 [dev-dependencies]
 filetime = "0.2.29"
-notify = "8"
 tempfile = "3.27.0"
 tokio = { version = "1.52.3", features = ["full"] }
 

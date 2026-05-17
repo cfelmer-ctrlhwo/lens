@@ -49,11 +49,15 @@ pub fn process_file(
     adapters: &[Box<dyn Adapter + Send + Sync>],
     source_path: &Path,
 ) -> Result<FileReport, PipelineError> {
-    // Adapter selection: V1 has only claude-code, and any *.jsonl under
-    // ~/.claude/projects is its territory. When the Codex adapter ships in
-    // V1.x, this becomes a path-prefix match (~/.claude → claude-code,
-    // ~/.codex → codex-cli).
-    let adapter = adapters.first().ok_or(PipelineError::NoAdapterMatch)?;
+    // Adapter selection: dispatch by path prefix via `handles_path`. Each
+    // adapter declares which source paths it claims (e.g., ClaudeCodeAdapter
+    // → `~/.claude/projects/`, CodexAdapter → `~/.codex/sessions/`). First
+    // match wins. Adapters with the default `handles_path` impl (returns
+    // true) act as catch-alls and should be placed last in the Vec.
+    let adapter = adapters
+        .iter()
+        .find(|a| a.handles_path(source_path))
+        .ok_or(PipelineError::NoAdapterMatch)?;
     let parser_version = "0.1.0";
     let tool = adapter.tool_name();
 
@@ -238,15 +242,19 @@ mod tests {
     #[test]
     fn real_claude_code_adapter_integration() {
         // End-to-end: real ClaudeCodeAdapter (with empty resolver + pricing)
-        // parsing a synthetic JSONL fixture and storing the event.
+        // parsing a synthetic JSONL fixture and storing the event. The fixture
+        // path mirrors the production ~/.claude/projects/ layout so
+        // ClaudeCodeAdapter::handles_path matches.
         let db = Database::open_in_memory().unwrap();
-        let adapter: Box<dyn Adapter + Send + Sync> = Box::new(ClaudeCodeAdapter {
-            project_resolver: ProjectResolver::empty(),
-            pricing: PricingTable::empty(),
-        });
+        let adapter: Box<dyn Adapter + Send + Sync> = Box::new(ClaudeCodeAdapter::new(
+            ProjectResolver::empty(),
+            PricingTable::empty(),
+        ));
 
         let tmp = tempfile::tempdir().unwrap();
-        let fixture = tmp.path().join("sess.jsonl");
+        let claude_root = tmp.path().join(".claude/projects");
+        std::fs::create_dir_all(&claude_root).unwrap();
+        let fixture = claude_root.join("sess.jsonl");
         let content = concat!(
             r#"{"type":"user","sessionId":"s","timestamp":"2026-05-14T17:00:00Z","cwd":"/x","message":{"role":"user","content":"hi"}}"#,
             "\n",
@@ -259,5 +267,50 @@ mod tests {
         // (empty PricingTable). Event count is 1; recoverable_issues is 1.
         assert_eq!(report.events_inserted, 1);
         assert!(report.recoverable_issues >= 0, "real adapter may or may not warn depending on data");
+    }
+
+    #[test]
+    fn dispatch_picks_claude_code_for_claude_path_and_codex_for_codex_path() {
+        // Locks in the new V1.x adapter dispatch: process_file picks the
+        // adapter whose handles_path() returns true for the source path.
+        // Order in the Vec should NOT matter when paths are unambiguous.
+        use crate::adapters::codex::CodexAdapter;
+        use std::path::PathBuf;
+
+        let claude = Box::new(ClaudeCodeAdapter::new(
+            ProjectResolver::empty(),
+            PricingTable::empty(),
+        )) as Box<dyn Adapter + Send + Sync>;
+        let codex = Box::new(CodexAdapter::new(
+            ProjectResolver::empty(),
+            PricingTable::empty(),
+        )) as Box<dyn Adapter + Send + Sync>;
+
+        let claude_path = PathBuf::from("/home/u/.claude/projects/proj/sess.jsonl");
+        let codex_path = PathBuf::from("/home/u/.codex/sessions/2026/05/sess.jsonl");
+
+        assert!(claude.handles_path(&claude_path));
+        assert!(!claude.handles_path(&codex_path));
+        assert!(codex.handles_path(&codex_path));
+        assert!(!codex.handles_path(&claude_path));
+    }
+
+    #[test]
+    fn dispatch_returns_no_adapter_match_when_no_handler() {
+        // When NO adapter claims the path, process_file returns NoAdapterMatch
+        // instead of silently picking the first one.
+        use crate::adapters::codex::CodexAdapter;
+        use std::path::PathBuf;
+
+        let db = Database::open_in_memory().unwrap();
+        let codex = Box::new(CodexAdapter::new(
+            ProjectResolver::empty(),
+            PricingTable::empty(),
+        )) as Box<dyn Adapter + Send + Sync>;
+        let adapters = vec![codex];
+
+        let bogus = PathBuf::from("/tmp/nowhere/random.jsonl");
+        let result = process_file(&db, &adapters, &bogus);
+        assert!(matches!(result, Err(PipelineError::NoAdapterMatch)));
     }
 }

@@ -11,17 +11,64 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::{Arc, RwLock};
 
 const SUMMARY_TRUNCATE_CHARS: usize = 300;
 
+/// Codex CLI session adapter.
+///
+/// Holds its `ProjectResolver` and `PricingTable` behind `Arc<RwLock<>>` so
+/// the YAML hot-reload watcher (lib.rs) can swap them at runtime. `parse()`
+/// snapshots both via `clone()` at entry — locks are released before parsing
+/// begins, so the watcher's write lock never blocks file ingestion.
 pub struct CodexAdapter {
-    pub project_resolver: ProjectResolver,
-    pub pricing: PricingTable,
+    project_resolver: Arc<RwLock<ProjectResolver>>,
+    pricing: Arc<RwLock<PricingTable>>,
+}
+
+impl CodexAdapter {
+    /// Construct with owned values. Wraps each in its own `Arc<RwLock<>>`.
+    /// Use this in tests or when no sharing is needed.
+    pub fn new(project_resolver: ProjectResolver, pricing: PricingTable) -> Self {
+        Self {
+            project_resolver: Arc::new(RwLock::new(project_resolver)),
+            pricing: Arc::new(RwLock::new(pricing)),
+        }
+    }
+
+    /// Construct from pre-shared `Arc<RwLock<>>` handles. Use this in
+    /// production so both adapters AND the watcher share the same instances.
+    pub fn with_shared(
+        project_resolver: Arc<RwLock<ProjectResolver>>,
+        pricing: Arc<RwLock<PricingTable>>,
+    ) -> Self {
+        Self { project_resolver, pricing }
+    }
+
+    fn resolver_snapshot(&self) -> ProjectResolver {
+        self.project_resolver
+            .read()
+            .expect("project_resolver lock poisoned")
+            .clone()
+    }
+
+    fn pricing_snapshot(&self) -> PricingTable {
+        self.pricing
+            .read()
+            .expect("pricing lock poisoned")
+            .clone()
+    }
 }
 
 impl Adapter for CodexAdapter {
     fn tool_name(&self) -> &'static str {
         "codex-cli"
+    }
+
+    fn handles_path(&self, source_path: &Path) -> bool {
+        source_path
+            .to_string_lossy()
+            .contains("/.codex/sessions/")
     }
 
     fn parse(&self, source_path: &Path) -> Vec<ParseResult> {
@@ -100,10 +147,12 @@ impl CodexAdapter {
                 .filter(|s| !s.is_empty())
                 .map(String::from)
         });
+        // Snapshot resolver ONCE; lock released immediately.
+        let resolver = self.resolver_snapshot();
         let project = Some(
             cwd.as_deref()
-                .map(|c| self.project_resolver.resolve(c))
-                .unwrap_or_else(|| self.project_resolver.fallback().to_string()),
+                .map(|c| resolver.resolve(c))
+                .unwrap_or_else(|| resolver.fallback().to_string()),
         );
 
         let model = entries.iter().find_map(|entry| {
@@ -115,33 +164,84 @@ impl CodexAdapter {
                 .map(String::from)
         });
 
-        let mut seen_payload_ids: HashSet<String> = HashSet::new();
-        let mut tokens_in = 0;
-        let mut tokens_out = 0;
+        // Token extraction — two Codex formats supported:
+        //
+        // MODERN (Codex >= ~0.110): `event_msg` entries with payload.type ==
+        // "token_count" carry the cumulative session totals at
+        // payload.info.total_token_usage.{input_tokens, output_tokens}. Multiple
+        // token_count entries appear per session — the LAST one is the final
+        // cumulative total. Do NOT sum them (that would double-count).
+        //
+        // LEGACY (older Codex): per-assistant-message payload.usage.{input_tokens,
+        // output_tokens}. Summed across all assistant entries, deduped by
+        // payload.id.
+        //
+        // Strategy: scan for modern token_count entries first. If found, use the
+        // LAST (highest cumulative) value. Otherwise fall back to legacy summing.
+        let mut modern_tokens_in: u64 = 0;
+        let mut modern_tokens_out: u64 = 0;
+        let mut found_modern = false;
         for entry in entries {
             let p = match payload(entry) {
                 Some(p) => p,
                 None => continue,
             };
-            if !p.get("usage").is_some_and(|u| u.is_object()) {
+            if p.get("type").and_then(|t| t.as_str()) != Some("token_count") {
                 continue;
             }
-            if let Some(id) = p.get("id").and_then(|i| i.as_str()).filter(|s| !s.is_empty()) {
-                if !seen_payload_ids.insert(id.to_string()) {
-                    continue;
-                }
-            }
-            if let Some(usage) = p.get("usage") {
-                tokens_in += usage
-                    .get("input_tokens")
-                    .and_then(|t| t.as_u64())
-                    .unwrap_or(0);
-                tokens_out += usage
-                    .get("output_tokens")
-                    .and_then(|t| t.as_u64())
-                    .unwrap_or(0);
+            let Some(total) = p.get("info").and_then(|i| i.get("total_token_usage")) else {
+                continue;
+            };
+            let ti = total
+                .get("input_tokens")
+                .and_then(|n| n.as_u64())
+                .unwrap_or(0);
+            let to = total
+                .get("output_tokens")
+                .and_then(|n| n.as_u64())
+                .unwrap_or(0);
+            // Overwrite (cumulative), not add. The last token_count event in
+            // the session carries the final total.
+            modern_tokens_in = ti;
+            modern_tokens_out = to;
+            if ti > 0 || to > 0 {
+                found_modern = true;
             }
         }
+
+        let (tokens_in, tokens_out) = if found_modern {
+            (modern_tokens_in, modern_tokens_out)
+        } else {
+            // Legacy format: per-assistant-message payload.usage, deduped by id.
+            let mut seen_payload_ids: HashSet<String> = HashSet::new();
+            let mut legacy_in: u64 = 0;
+            let mut legacy_out: u64 = 0;
+            for entry in entries {
+                let p = match payload(entry) {
+                    Some(p) => p,
+                    None => continue,
+                };
+                if !p.get("usage").is_some_and(|u| u.is_object()) {
+                    continue;
+                }
+                if let Some(id) = p.get("id").and_then(|i| i.as_str()).filter(|s| !s.is_empty()) {
+                    if !seen_payload_ids.insert(id.to_string()) {
+                        continue;
+                    }
+                }
+                if let Some(usage) = p.get("usage") {
+                    legacy_in += usage
+                        .get("input_tokens")
+                        .and_then(|t| t.as_u64())
+                        .unwrap_or(0);
+                    legacy_out += usage
+                        .get("output_tokens")
+                        .and_then(|t| t.as_u64())
+                        .unwrap_or(0);
+                }
+            }
+            (legacy_in, legacy_out)
+        };
 
         let first_prompt = entries
             .iter()
@@ -174,9 +274,10 @@ impl CodexAdapter {
             _ => EventType::SessionCompleted,
         };
 
+        let pricing = self.pricing_snapshot();
         let (cost, cost_source) = match (&model, tokens_in, tokens_out) {
             (Some(m), ti, to) if ti > 0 || to > 0 => (
-                self.pricing.lookup_cost("openai", m, ti, to),
+                pricing.lookup_cost("openai", m, ti, to),
                 Some(CostSource::LogParse),
             ),
             (None, _, _) => {
@@ -216,6 +317,33 @@ impl CodexAdapter {
                 "gen_ai.usage.output_tokens".into(),
                 Value::Number(tokens_out.into()),
             );
+        }
+
+        // Provenance: extract Codex session_meta to surface where the session
+        // came from. Codex CLI tags each session with one of:
+        //   - "Codex Desktop" / source=vscode  → direct user interaction
+        //   - "codex_vscode"                   → VS Code extension
+        //   - "codex_exec"   / source=exec     → spawned via `codex exec` shell
+        //                                         command (typically by Claude
+        //                                         Code or scripts, but could be
+        //                                         any parent process)
+        // We expose the raw originator so the UI can render "codex-cli (via
+        // claude-code)" annotations and keep dual-charge cost accounting clear:
+        // when Claude Code orchestrates Codex, BOTH the Claude session and the
+        // Codex session are real API charges and both belong on the timeline.
+        if let Some((originator, source, cli_version)) = extract_session_meta(entries) {
+            extra.insert("codex.originator".into(), Value::String(originator.clone()));
+            if let Some(s) = source {
+                extra.insert("codex.source".into(), Value::String(s));
+            }
+            if let Some(v) = cli_version {
+                extra.insert("codex.cli_version".into(), Value::String(v));
+            }
+            // Mark shell-spawned sessions so the UI can render the "via X"
+            // annotation without re-parsing originator semantics every render.
+            if originator == "codex_exec" {
+                extra.insert("codex.spawned_via_shell".into(), Value::Bool(true));
+            }
         }
 
         let event = AgentActivityEvent {
@@ -326,6 +454,26 @@ fn is_problematic_control(c: char) -> bool {
     matches!(c as u32, 0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F)
 }
 
+/// Find the session_meta entry (Codex always emits one as the first record)
+/// and pull out (originator, source, cli_version). Returns None if the file
+/// has no session_meta entry — older Codex CLI versions may omit it, in which
+/// case the event lands without provenance tags (degraded but not broken).
+fn extract_session_meta(entries: &[Value]) -> Option<(String, Option<String>, Option<String>)> {
+    for entry in entries {
+        if entry.get("type").and_then(|t| t.as_str()) == Some("session_meta") {
+            let p = entry.get("payload")?;
+            let originator = p.get("originator").and_then(|v| v.as_str())?.to_string();
+            let source = p.get("source").and_then(|v| v.as_str()).map(String::from);
+            let cli_version = p
+                .get("cli_version")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            return Some((originator, source, cli_version));
+        }
+    }
+    None
+}
+
 fn entry_timestamp(entry: &Value) -> Option<&str> {
     entry
         .get("timestamp")
@@ -409,10 +557,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn test_adapter() -> CodexAdapter {
-        CodexAdapter {
-            project_resolver: ProjectResolver::empty(),
-            pricing: PricingTable::empty(),
-        }
+        CodexAdapter::new(ProjectResolver::empty(), PricingTable::empty())
     }
 
     fn write_fixture(dir: &tempfile::TempDir, name: &str, contents: &str) -> PathBuf {
@@ -602,5 +747,137 @@ mod tests {
         let first = adapter.parse(&path);
         let second = adapter.parse(&path);
         assert_eq!(event_from(&first[0]).event_id, event_from(&second[0]).event_id);
+    }
+
+    #[test]
+    fn session_meta_codex_desktop_is_tagged_as_direct() {
+        // A session_meta with originator=Codex Desktop should land originator
+        // tags in extra and NOT set spawned_via_shell.
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_fixture(
+            &dir,
+            "desktop.jsonl",
+            &[
+                r#"{"timestamp":"2026-05-16T20:47:46Z","type":"session_meta","payload":{"id":"019e","originator":"Codex Desktop","source":"vscode","cli_version":"0.131.0-alpha.9","cwd":"/Users/cfelmer/Documents/Playground"}}"#,
+                r#"{"timestamp":"2026-05-16T20:47:50Z","payload":{"id":"u1","role":"user","content":"hello"}}"#,
+                r#"{"timestamp":"2026-05-16T20:48:00Z","payload":{"id":"a1","role":"assistant","model":"gpt-5-codex","usage":{"input_tokens":10,"output_tokens":20}}}"#,
+            ]
+            .join("\n"),
+        );
+        let results = test_adapter().parse(&path);
+        let event = event_from(&results[0]);
+        let extra = event.extra.as_ref().expect("extra must be present");
+        assert_eq!(
+            extra.get("codex.originator").and_then(|v| v.as_str()),
+            Some("Codex Desktop")
+        );
+        assert_eq!(
+            extra.get("codex.source").and_then(|v| v.as_str()),
+            Some("vscode")
+        );
+        assert_eq!(
+            extra.get("codex.cli_version").and_then(|v| v.as_str()),
+            Some("0.131.0-alpha.9")
+        );
+        assert!(
+            extra.get("codex.spawned_via_shell").is_none(),
+            "Desktop sessions must NOT be flagged as shell-spawned"
+        );
+    }
+
+    #[test]
+    fn session_meta_codex_exec_is_flagged_as_shell_spawned() {
+        // originator=codex_exec means this session was started via `codex exec`
+        // (typically by Claude Code or a script). Lens flags it so the UI can
+        // annotate "via claude-code" / show dual-charge cost without losing
+        // the underlying Codex API charge.
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_fixture(
+            &dir,
+            "exec.jsonl",
+            &[
+                r#"{"timestamp":"2026-05-14T16:24:00Z","type":"session_meta","payload":{"id":"abc","originator":"codex_exec","source":"exec","cli_version":"0.125.0","cwd":"/Users/cfelmer/Projects/lens"}}"#,
+                r#"{"timestamp":"2026-05-14T16:24:01Z","payload":{"id":"u1","role":"user","content":"review the codex adapter"}}"#,
+                r#"{"timestamp":"2026-05-14T16:24:05Z","payload":{"id":"a1","role":"assistant","model":"gpt-5-codex","usage":{"input_tokens":50,"output_tokens":150}}}"#,
+            ]
+            .join("\n"),
+        );
+        let results = test_adapter().parse(&path);
+        let event = event_from(&results[0]);
+        let extra = event.extra.as_ref().expect("extra must be present");
+        assert_eq!(
+            extra.get("codex.originator").and_then(|v| v.as_str()),
+            Some("codex_exec")
+        );
+        assert_eq!(
+            extra.get("codex.spawned_via_shell").and_then(|v| v.as_bool()),
+            Some(true),
+            "codex_exec sessions MUST be flagged as shell-spawned"
+        );
+    }
+
+    #[test]
+    fn modern_codex_token_count_event_extracts_cumulative_totals() {
+        // Modern Codex (>= ~0.110) emits multiple token_count events with
+        // cumulative totals at payload.info.total_token_usage. We must take
+        // the LAST value (highest), not sum them.
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_fixture(
+            &dir,
+            "modern.jsonl",
+            &[
+                r#"{"timestamp":"2026-05-16T20:47:46Z","type":"session_meta","payload":{"id":"s","originator":"codex_exec","cli_version":"0.131.0","cwd":"/x"}}"#,
+                // Intermediate token_count: 100 in / 50 out
+                r#"{"timestamp":"2026-05-16T20:47:50Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"output_tokens":50,"total_tokens":150}}}}"#,
+                // Final cumulative: 500 in / 200 out — this is what we should record
+                r#"{"timestamp":"2026-05-16T20:48:10Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":500,"output_tokens":200,"total_tokens":700}}}}"#,
+                // A user message so summary lookup works
+                r#"{"timestamp":"2026-05-16T20:47:48Z","payload":{"role":"user","content":"test"}}"#,
+                // An assistant message with model so cost lookup happens
+                r#"{"timestamp":"2026-05-16T20:48:00Z","payload":{"id":"a1","role":"assistant","model":"gpt-5.4"}}"#,
+            ]
+            .join("\n"),
+        );
+        let results = test_adapter().parse(&path);
+        let event = event_from(&results[0]);
+        assert_eq!(event.tokens_in, Some(500), "must take LAST cumulative, not sum");
+        assert_eq!(event.tokens_out, Some(200));
+        assert_eq!(event.tokens_total, Some(700));
+        assert_eq!(event.model.as_deref(), Some("gpt-5.4"));
+    }
+
+    #[test]
+    fn legacy_codex_per_message_usage_still_works() {
+        // Older Codex (legacy format) had per-assistant-message payload.usage.
+        // The valid_jsonl() fixture uses this format. Confirm it still sums
+        // correctly across assistant entries, deduped by id.
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_fixture(&dir, "legacy.jsonl", &valid_jsonl());
+        let results = test_adapter().parse(&path);
+        let event = event_from(&results[0]);
+        // valid_jsonl has a1 (1000+250) and a2 (500+100) = 1500+350
+        assert_eq!(event.tokens_in, Some(1500));
+        assert_eq!(event.tokens_out, Some(350));
+    }
+
+    #[test]
+    fn missing_session_meta_does_not_panic_or_corrupt_event() {
+        // Older Codex versions may omit session_meta. The event should still
+        // ingest cleanly without provenance tags.
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_fixture(&dir, "no-meta.jsonl", &valid_jsonl());
+        let results = test_adapter().parse(&path);
+        let event = event_from(&results[0]);
+        let extra = event.extra.as_ref().expect("extra must still be present");
+        assert!(
+            extra.get("codex.originator").is_none(),
+            "missing session_meta = no originator tag (expected)"
+        );
+        assert!(
+            extra.get("codex.spawned_via_shell").is_none(),
+            "missing session_meta = no shell-spawned flag"
+        );
+        // But the gen_ai.* tags MUST still be there
+        assert!(extra.get("gen_ai.system").is_some());
     }
 }

@@ -53,6 +53,21 @@ impl PipelineConfig {
             walker: WalkerConfig::default(),
         }
     }
+
+    /// V1.x defaults: watch both `~/.claude/projects/` (Claude Code) and
+    /// `~/.codex/sessions/` (Codex CLI). Use when both adapters are wired
+    /// into the pipeline so each root is scanned and routed to the right
+    /// adapter via `adapter.parse(path)` dispatch.
+    pub fn defaults_for_claude_code_and_codex() -> Self {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
+        Self {
+            watch_roots: vec![
+                PathBuf::from(format!("{}/.claude/projects", home)),
+                PathBuf::from(format!("{}/.codex/sessions", home)),
+            ],
+            walker: WalkerConfig::default(),
+        }
+    }
 }
 
 /// Aggregate report for one backfill run. Surfaced to the IPC layer so the UI
@@ -128,10 +143,7 @@ mod tests {
 
     fn make_pipeline_with_root(root: PathBuf) -> IngestionPipeline {
         let db = Database::open_in_memory().unwrap();
-        let adapter = ClaudeCodeAdapter {
-            project_resolver: ProjectResolver::empty(),
-            pricing: PricingTable::empty(),
-        };
+        let adapter = ClaudeCodeAdapter::new(ProjectResolver::empty(), PricingTable::empty());
         let config = PipelineConfig {
             watch_roots: vec![root],
             walker: WalkerConfig::default(),
@@ -163,8 +175,10 @@ mod tests {
     #[test]
     fn backfill_processes_a_real_jsonl_file() {
         let tmp = tempfile::tempdir().unwrap();
-        // Create a Claude Code-shaped fixture file with a valid session
-        let fixture_dir = tmp.path().join("-Users-test-Projects-Demo");
+        // Mirror the real ~/.claude/projects/ layout so the adapter dispatch
+        // (ClaudeCodeAdapter::handles_path) matches the synthetic path.
+        let claude_root = tmp.path().join(".claude/projects");
+        let fixture_dir = claude_root.join("-Users-test-Projects-Demo");
         std::fs::create_dir_all(&fixture_dir).unwrap();
         let fixture_path = fixture_dir.join("sess-abc.jsonl");
         let content = concat!(
@@ -176,7 +190,7 @@ mod tests {
         // Backdate mtime so the active-file filter doesn't skip it
         set_old_mtime(&fixture_path);
 
-        let pipeline = make_pipeline_with_root(tmp.path().to_path_buf());
+        let pipeline = make_pipeline_with_root(claude_root);
         let report = pipeline.backfill().unwrap();
         assert_eq!(report.files_scanned, 1);
         assert_eq!(report.events_inserted, 1);
@@ -185,7 +199,9 @@ mod tests {
     #[test]
     fn backfill_is_idempotent_via_upsert() {
         let tmp = tempfile::tempdir().unwrap();
-        let fixture_path = tmp.path().join("sess-id.jsonl");
+        let claude_root = tmp.path().join(".claude/projects");
+        std::fs::create_dir_all(&claude_root).unwrap();
+        let fixture_path = claude_root.join("sess-id.jsonl");
         let content = concat!(
             r#"{"type":"user","sessionId":"s","timestamp":"2026-05-14T17:00:00Z","cwd":"/x","message":{"role":"user","content":"hi"}}"#,
             "\n",
@@ -194,7 +210,7 @@ mod tests {
         std::fs::write(&fixture_path, content).unwrap();
         set_old_mtime(&fixture_path);
 
-        let pipeline = make_pipeline_with_root(tmp.path().to_path_buf());
+        let pipeline = make_pipeline_with_root(claude_root);
         let r1 = pipeline.backfill().unwrap();
         let r2 = pipeline.backfill().unwrap();
         assert_eq!(r1.events_inserted, 1);
@@ -205,11 +221,13 @@ mod tests {
     #[test]
     fn backfill_records_fatal_issue_for_garbage_jsonl() {
         let tmp = tempfile::tempdir().unwrap();
-        let fixture_path = tmp.path().join("bad.jsonl");
+        let claude_root = tmp.path().join(".claude/projects");
+        std::fs::create_dir_all(&claude_root).unwrap();
+        let fixture_path = claude_root.join("bad.jsonl");
         std::fs::write(&fixture_path, "this is not json\nstill not json\n").unwrap();
         set_old_mtime(&fixture_path);
 
-        let pipeline = make_pipeline_with_root(tmp.path().to_path_buf());
+        let pipeline = make_pipeline_with_root(claude_root);
         let report = pipeline.backfill().unwrap();
         assert_eq!(report.fatal_issues, 1);
         assert_eq!(report.events_inserted, 0);

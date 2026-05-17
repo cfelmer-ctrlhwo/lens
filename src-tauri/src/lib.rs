@@ -11,9 +11,13 @@ pub mod pricing;
 pub mod project_resolver;
 pub mod storage;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 use storage::Database;
 use tauri::{Emitter, Manager};
+
+use crate::pricing::PricingTable;
+use crate::project_resolver::ProjectResolver;
 
 /// Default projects.yaml shipped with the binary. Written to app_data_dir on
 /// first launch if no user override exists, then ProjectResolver loads from
@@ -44,6 +48,132 @@ fn bootstrap_config_file(app_data_dir: &Path, filename: &str, default_contents: 
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
+}
+
+/// Spawn a background thread that watches `data_dir` for changes to
+/// `projects.yaml` and `pricing.yaml`. On change, re-parse the YAML and swap
+/// the inner value of the shared `Arc<RwLock<>>` so all adapters pick up the
+/// new config on their NEXT parse call — no restart needed.
+///
+/// Failure modes are non-fatal: if the watcher can't start (notify error,
+/// missing dir), we log a WARN and return. Lens still works without
+/// hot-reload — the user just has to restart to pick up YAML edits.
+///
+/// Simple time-based debounce (200ms) handles the editor "save = multiple FS
+/// events" case. A bad YAML edit is also non-fatal: we log the parse error
+/// and keep the OLD value in the lock, so a typo in projects.yaml doesn't
+/// suddenly bucket all events to Uncategorized.
+fn spawn_yaml_watcher(
+    data_dir: PathBuf,
+    projects_yaml: PathBuf,
+    pricing_yaml: PathBuf,
+    shared_resolver: Arc<RwLock<ProjectResolver>>,
+    shared_pricing: Arc<RwLock<PricingTable>>,
+) {
+    std::thread::spawn(move || {
+        use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
+        use std::sync::mpsc::channel;
+        use std::time::{Duration, Instant};
+
+        const DEBOUNCE: Duration = Duration::from_millis(200);
+
+        let (tx, rx) = channel();
+        let mut watcher = match RecommendedWatcher::new(tx, Config::default()) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!(
+                    "[lens] WARN: could not create YAML watcher ({}); hot-reload disabled",
+                    e
+                );
+                return;
+            }
+        };
+
+        if let Err(e) = watcher.watch(&data_dir, RecursiveMode::NonRecursive) {
+            eprintln!(
+                "[lens] WARN: could not start YAML watcher on {} ({}); hot-reload disabled",
+                data_dir.display(),
+                e
+            );
+            return;
+        }
+
+        eprintln!(
+            "[lens] YAML hot-reload watcher started on {}",
+            data_dir.display()
+        );
+
+        let mut last_processed = Instant::now() - Duration::from_secs(1);
+
+        for res in rx {
+            let Ok(event) = res else { continue };
+
+            // Only react to modify/create/rename events. Pure metadata
+            // (access time) changes are not interesting.
+            let interesting = matches!(
+                event.kind,
+                notify::EventKind::Modify(_)
+                    | notify::EventKind::Create(_)
+                    | notify::EventKind::Remove(_)
+            );
+            if !interesting {
+                continue;
+            }
+
+            // Debounce: editor saves usually emit 2-3 events in <50ms.
+            if last_processed.elapsed() < DEBOUNCE {
+                continue;
+            }
+
+            for path in &event.paths {
+                if path == &projects_yaml {
+                    match ProjectResolver::load_from_path(path) {
+                        Ok(new_resolver) => match shared_resolver.write() {
+                            Ok(mut w) => {
+                                *w = new_resolver;
+                                eprintln!(
+                                    "[lens] Hot-reloaded projects.yaml from {}",
+                                    path.display()
+                                );
+                                last_processed = Instant::now();
+                            }
+                            Err(e) => eprintln!(
+                                "[lens] WARN: projects_yaml write lock poisoned ({}); keeping old value",
+                                e
+                            ),
+                        },
+                        Err(e) => eprintln!(
+                            "[lens] WARN: could not reload projects.yaml from {} ({}); keeping old value",
+                            path.display(),
+                            e
+                        ),
+                    }
+                } else if path == &pricing_yaml {
+                    match PricingTable::load_from_path(path) {
+                        Ok(new_pricing) => match shared_pricing.write() {
+                            Ok(mut w) => {
+                                *w = new_pricing;
+                                eprintln!(
+                                    "[lens] Hot-reloaded pricing.yaml from {}",
+                                    path.display()
+                                );
+                                last_processed = Instant::now();
+                            }
+                            Err(e) => eprintln!(
+                                "[lens] WARN: pricing_yaml write lock poisoned ({}); keeping old value",
+                                e
+                            ),
+                        },
+                        Err(e) => eprintln!(
+                            "[lens] WARN: could not reload pricing.yaml from {} ({}); keeping old value",
+                            path.display(),
+                            e
+                        ),
+                    }
+                }
+            }
+        }
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -90,6 +220,58 @@ pub fn run() {
             let pricing_yaml_path =
                 bootstrap_config_file(&data_dir, "pricing.yaml", DEFAULT_PRICING_YAML);
 
+            // Load YAML configs ONCE at startup. Failures fall back to ::empty()
+            // with a loud log line — events still ingest, they just bucket to
+            // "Uncategorized" and skip cost computation. Better degraded than
+            // missing. Both types derive Clone so wrapping in Arc<RwLock<>>
+            // lets the hot-reload watcher swap them at runtime without
+            // restarting Lens.
+            let project_resolver = match ProjectResolver::load_from_path(&projects_yaml_path) {
+                Ok(r) => {
+                    eprintln!(
+                        "[lens] Loaded projects.yaml from {}",
+                        projects_yaml_path.display()
+                    );
+                    r
+                }
+                Err(e) => {
+                    eprintln!(
+                        "[lens] WARN: could not load projects.yaml ({}); cwd → project resolution disabled, all events bucket to Uncategorized",
+                        e
+                    );
+                    ProjectResolver::empty()
+                }
+            };
+            let pricing = match PricingTable::load_from_path(&pricing_yaml_path) {
+                Ok(p) => {
+                    eprintln!(
+                        "[lens] Loaded pricing.yaml from {}",
+                        pricing_yaml_path.display()
+                    );
+                    p
+                }
+                Err(e) => {
+                    eprintln!(
+                        "[lens] WARN: could not load pricing.yaml ({}); cost computation disabled",
+                        e
+                    );
+                    PricingTable::empty()
+                }
+            };
+
+            let shared_resolver = Arc::new(RwLock::new(project_resolver));
+            let shared_pricing = Arc::new(RwLock::new(pricing));
+
+            // Spawn the YAML hot-reload watcher BEFORE the backfill so the
+            // user's edits during the first backfill are also picked up.
+            spawn_yaml_watcher(
+                data_dir.clone(),
+                projects_yaml_path,
+                pricing_yaml_path,
+                shared_resolver.clone(),
+                shared_pricing.clone(),
+            );
+
             let state = ipc::LensState::new(db);
             // Clone the shared Arc<Mutex<Database>> for the background ingestion
             // task to use. Tauri's State<T> uses its own internal Arc; this
@@ -101,59 +283,37 @@ pub fn run() {
             // back to the React frontend (which subscribes via @tauri-apps/api/event).
             let app_handle = app.handle().clone();
 
+            // Clone the shared Arcs for the move into spawn_blocking.
+            let resolver_for_ingestion = shared_resolver.clone();
+            let pricing_for_ingestion = shared_pricing.clone();
+
             // Spawn backfill in a background thread. spawn_blocking is the
             // right call: backfill() is synchronous (locks the Mutex around
             // each file's storage write), so it must NOT run on the tokio
             // single-threaded executor that the UI also uses.
             tauri::async_runtime::spawn_blocking(move || {
                 use adapters::claude_code::ClaudeCodeAdapter;
+                use adapters::codex::CodexAdapter;
                 use ingestion::{IngestionPipeline, PipelineConfig};
-                use pricing::PricingTable;
-                use project_resolver::ProjectResolver;
 
-                // Load real ProjectResolver + PricingTable from the bootstrapped
-                // YAML. Either failure falls back to ::empty() with a loud log line —
-                // events still ingest, they just bucket to "Uncategorized" and skip
-                // cost computation. Better degraded than missing.
-                let project_resolver = match ProjectResolver::load_from_path(&projects_yaml_path)
-                {
-                    Ok(r) => {
-                        eprintln!("[lens] Loaded projects.yaml from {}", projects_yaml_path.display());
-                        r
-                    }
-                    Err(e) => {
-                        eprintln!(
-                            "[lens] WARN: could not load projects.yaml ({}); cwd → project resolution disabled, all events bucket to Uncategorized",
-                            e
-                        );
-                        ProjectResolver::empty()
-                    }
-                };
-                let pricing = match PricingTable::load_from_path(&pricing_yaml_path) {
-                    Ok(p) => {
-                        eprintln!("[lens] Loaded pricing.yaml from {}", pricing_yaml_path.display());
-                        p
-                    }
-                    Err(e) => {
-                        eprintln!(
-                            "[lens] WARN: could not load pricing.yaml ({}); cost computation disabled",
-                            e
-                        );
-                        PricingTable::empty()
-                    }
-                };
-
-                let adapter = ClaudeCodeAdapter {
-                    project_resolver,
-                    pricing,
-                };
+                // Both adapters share the same Arc<RwLock<>> instances as the
+                // hot-reload watcher. When the watcher swaps a new value into
+                // the lock, the next parse() call snapshots the fresh data.
+                let claude_adapter = ClaudeCodeAdapter::with_shared(
+                    resolver_for_ingestion.clone(),
+                    pricing_for_ingestion.clone(),
+                );
+                let codex_adapter = CodexAdapter::with_shared(
+                    resolver_for_ingestion,
+                    pricing_for_ingestion,
+                );
                 let pipeline = IngestionPipeline::new(
                     db_for_ingestion,
-                    vec![Box::new(adapter)],
-                    PipelineConfig::defaults_for_claude_code(),
+                    vec![Box::new(claude_adapter), Box::new(codex_adapter)],
+                    PipelineConfig::defaults_for_claude_code_and_codex(),
                 );
 
-                eprintln!("[lens] Starting backfill of ~/.claude/projects...");
+                eprintln!("[lens] Starting backfill of ~/.claude/projects and ~/.codex/sessions...");
                 let started = std::time::Instant::now();
                 match pipeline.backfill() {
                     Ok(report) => {
