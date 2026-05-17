@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Lens — Variant C: Patterns Tab</title>
+<link rel="stylesheet" href="_tokens.css" />
+</head>
+<body>
+<div class="app">
+  <div class="topnav">
+    <span class="logo">LENS</span>
+    <div class="tabs">
+      <div class="tab">Timeline</div>
+      <div class="tab active-underline">PATTERNS</div>
+      <div class="tab">Issues</div>
+    </div>
+    <span class="spacer"></span>
+    <span class="ind">100 events · 12 projects · last sync 14s ago</span>
+  </div>
+  <div class="main">
+    <div class="patterns">
+      <div class="metric-strip">
+        <div class="metric">
+          <div class="label">Patterns Detected</div>
+          <div class="value">12</div>
+        </div>
+        <div class="metric">
+          <div class="label">Suggestions Run</div>
+          <div class="value">4</div>
+        </div>
+        <div class="metric">
+          <div class="label">Avg Cost Saved / wk</div>
+          <div class="value">$1.20</div>
+        </div>
+      </div>
+
+      <div class="pcard-large">
+        <div class="header-row">
+          <div class="ptitle">morning-briefing reliability</div>
+          <div class="confidence">
+            confidence 78%
+            <span class="confidence-bar"></span>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-label">Evidence</div>
+          <div class="section-body">
+            7 of last 10 sessions in <code>ClaudeCode-workspace</code> = morning-briefing scheduled
+            task. Fires daily ~11am UTC. Consistent cron behavior.
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-label">Anomaly</div>
+          <div class="section-body anomaly">
+            ⚠ 2 of last 9 runs partial: 4.7hr on May 7 ($0.45), 20min on May 6 ($0.61) — vs
+            typical 2–3min successes ($0.40–$0.69).
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-label">Suggested Workflow</div>
+          <div class="section-body" style="color: var(--fg);">
+            Build a monitoring tool that flags abnormal-length briefings (>10min or returns
+            <code>partial</code>) and alerts via Slack or email. Estimated cost per run: $0.05.
+          </div>
+        </div>
+
+        <div class="action-row">
+          <button class="btn-primary">[ Run Workflow ]</button>
+          <button class="btn-secondary">Edit prompt</button>
+          <button class="btn-secondary">Dismiss</button>
+          <button class="btn-secondary">Why this pattern?</button>
+        </div>
+      </div>
+
+      <div class="pcard-compact">
+        <div class="left">
+          <div class="ptitle">Understdy-Native sessions consistently 5am UTC</div>
+          <div class="psub">11 events · 14 days · 2 failures · confidence 64%</div>
+        </div>
+        <button class="btn-secondary">View →</button>
+      </div>
+
+      <div class="pcard-compact">
+        <div class="left">
+          <div class="ptitle">3× Codex runs in last 48h, all fix-CI tasks</div>
+          <div class="psub">3 events · 2 days · all success · confidence 55%</div>
+        </div>
+        <button class="btn-secondary">View →</button>
+      </div>
+
+      <div class="pcard-compact">
+        <div class="left">
+          <div class="ptitle">9 short claude-code runs each ~$0.45 in ClaudeCode-workspace</div>
+          <div class="psub">9 events · 7 days · all success · confidence 48%</div>
+        </div>
+        <button class="btn-secondary">View →</button>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

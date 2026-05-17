@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Lens — Variant A: Ambient Inline</title>
+<link rel="stylesheet" href="_tokens.css" />
+</head>
+<body>
+<div class="app">
+  <div class="topnav">
+    <span class="logo">LENS</span>
+    <div class="tabs">
+      <div class="tab active">Timeline</div>
+      <div class="tab">Issues</div>
+    </div>
+    <span class="spacer"></span>
+    <span class="ind">100 events · 12 projects · last sync 14s ago</span>
+  </div>
+  <div class="filters">
+    <span class="chip active">project: all</span>
+    <span class="chip">tool: claude-code</span>
+    <span class="chip">status: any</span>
+    <span class="chip">last 14d</span>
+  </div>
+  <div class="main">
+    <div class="timeline">
+
+      <div class="row">
+        <span class="ts">18:52:41</span>
+        <span class="tool">claude-code</span>
+        <span class="summary">can you update my mac to the latest version of python?</span>
+        <span class="dur">2h 38m</span>
+        <span class="cost">$2.56</span>
+        <span class="status partial"></span>
+      </div>
+
+      <div class="pattern-inline">
+        <div class="head"><span class="icon"></span>Pattern detected · 2h ago · confidence 78%</div>
+        <div class="title">morning-briefing reliability</div>
+        <div class="body">
+          Your <code>morning-briefing</code> scheduled task fires daily at ~11am. 2 of last 9 runs
+          were partial: 4.7hr on May 7, 20min on May 6, vs typical 2–3min successes. Possible
+          reliability issue worth monitoring.
+        </div>
+        <button class="action">Run monitoring workflow →</button>
+        <button class="action" style="margin-left: 8px; border: none; color: var(--fg-muted);">Dismiss</button>
+      </div>
+
+      <div class="row">
+        <span class="ts">12:08:10</span>
+        <span class="tool">claude-code</span>
+        <span class="summary">morning-briefing scheduled task</span>
+        <span class="dur">3m 36s</span>
+        <span class="cost">$0.69</span>
+        <span class="status success"></span>
+      </div>
+      <div class="row">
+        <span class="ts">12:08:37</span>
+        <span class="tool">claude-code</span>
+        <span class="summary">based on what you know about me, what are 3 long-running /goals…</span>
+        <span class="dur">1m 35s</span>
+        <span class="cost">$0.47</span>
+        <span class="status success"></span>
+      </div>
+      <div class="row">
+        <span class="ts">21:03:05</span>
+        <span class="tool">claude-code</span>
+        <span class="summary">morning-briefing scheduled task</span>
+        <span class="dur">2m 16s</span>
+        <span class="cost">$0.55</span>
+        <span class="status success"></span>
+      </div>
+      <div class="row">
+        <span class="ts">21:03:05</span>
+        <span class="tool">claude-code</span>
+        <span class="summary">understdy-weekly-checkin scheduled task</span>
+        <span class="dur">1m 18s</span>
+        <span class="cost">$0.40</span>
+        <span class="status success"></span>
+      </div>
+
+      <div class="pattern-inline">
+        <div class="head"><span class="icon"></span>Pattern detected · 6h ago · confidence 64%</div>
+        <div class="title">claude-code sessions on Understdy-Native always around 5am</div>
+        <div class="body">
+          11 Understdy-Native sessions in the last 14 days, all triggered between 04:57–05:04 UTC.
+          Likely a scheduled cron. 2 of them ended in failure. Want to wire a health-check workflow?
+        </div>
+        <button class="action">Run health-check workflow →</button>
+        <button class="action" style="margin-left: 8px; border: none; color: var(--fg-muted);">Dismiss</button>
+      </div>
+
+      <div class="row">
+        <span class="ts">15:07:49</span>
+        <span class="tool">claude-code</span>
+        <span class="summary">morning-briefing scheduled task</span>
+        <span class="dur">3m 00s</span>
+        <span class="cost">$0.55</span>
+        <span class="status success"></span>
+      </div>
+      <div class="row">
+        <span class="ts">22:38:00</span>
+        <span class="tool">claude-code</span>
+        <span class="summary">morning-briefing scheduled task</span>
+        <span class="dur">4h 39m</span>
+        <span class="cost">$0.45</span>
+        <span class="status partial"></span>
+      </div>
+      <div class="row">
+        <span class="ts">11:02:58</span>
+        <span class="tool">claude-code</span>
+        <span class="summary">morning-briefing scheduled task</span>
+        <span class="dur">19m 37s</span>
+        <span class="cost">$0.61</span>
+        <span class="status partial"></span>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

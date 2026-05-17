@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Lens V2 — Suggestion Surface Comparison Board</title>
+<style>
+:root {
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, "JetBrains Mono", monospace;
+  --bg: #050505;
+  --bg-cell: #0d0d0d;
+  --fg: #e5e5e5;
+  --fg-muted: #888;
+  --border: #2a2a2a;
+  --accent: #5ea5ff;
+  --warn: #e69138;
+  --success: #4ec27a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: var(--font-mono); height: 100%; }
+.board {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 50px 1fr 1fr;
+  gap: 1px;
+  height: 100vh;
+  background: var(--border);
+}
+.header {
+  grid-column: 1 / 3;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+.header .title { font-size: 13px; }
+.header .sub { font-size: 11px; color: var(--fg-muted); }
+.cell {
+  background: var(--bg-cell);
+  position: relative;
+  overflow: hidden;
+}
+.cell-head {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  background: rgba(13,13,13,0.92);
+  padding: 8px 12px;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  z-index: 10;
+  border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(4px);
+}
+.cell-head .key {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  line-height: 22px;
+  text-align: center;
+  background: var(--accent);
+  color: #000;
+  border-radius: 3px;
+  font-weight: 600;
+  margin-right: 8px;
+}
+.cell-head .name { color: var(--fg); }
+.cell-head .one-liner { color: var(--fg-muted); margin-left: 8px; }
+.cell-head .open {
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 11px;
+}
+.frame {
+  position: absolute;
+  top: 38px; left: 0; right: 0; bottom: 0;
+  border: 0;
+  width: 100%;
+  height: calc(100% - 38px);
+  /* Scale the embedded full-app down to fit in the quadrant */
+  transform: scale(0.62);
+  transform-origin: top left;
+  width: 161.3%;
+  height: calc((100% - 38px) * 1.613 + 38px);
+}
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="header">
+    <div>
+      <span class="title">Lens V2 — Suggestion Surface Comparison Board</span>
+      <span class="sub">  · 4 interaction-model variants · same data, same tokens · 2026-05-16</span>
+    </div>
+    <div class="sub">click any quadrant to open full-size</div>
+  </div>
+
+  <div class="cell">
+    <div class="cell-head">
+      <span><span class="key">A</span><span class="name">AMBIENT INLINE</span><span class="one-liner">pattern cards interspersed in timeline</span></span>
+      <a class="open" href="variant-A.html" target="_blank">open →</a>
+    </div>
+    <iframe class="frame" src="variant-A.html"></iframe>
+  </div>
+
+  <div class="cell">
+    <div class="cell-head">
+      <span><span class="key">B</span><span class="name">RIGHT DRAWER</span><span class="one-liner">slide-out inspector with pattern stack</span></span>
+      <a class="open" href="variant-B.html" target="_blank">open →</a>
+    </div>
+    <iframe class="frame" src="variant-B.html"></iframe>
+  </div>
+
+  <div class="cell">
+    <div class="cell-head">
+      <span><span class="key">C</span><span class="name">PATTERNS TAB</span><span class="one-liner">dedicated destination, GitHub Insights-style</span></span>
+      <a class="open" href="variant-C.html" target="_blank">open →</a>
+    </div>
+    <iframe class="frame" src="variant-C.html"></iframe>
+  </div>
+
+  <div class="cell">
+    <div class="cell-head">
+      <span><span class="key">D</span><span class="name">TOAST + INBOX</span><span class="one-liner">ambient notification + tray</span></span>
+      <a class="open" href="variant-D.html" target="_blank">open →</a>
+    </div>
+    <iframe class="frame" src="variant-D.html"></iframe>
+  </div>
+</div>
+</body>
+</html>

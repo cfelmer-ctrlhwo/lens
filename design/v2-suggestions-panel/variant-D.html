@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Lens — Variant D: Toast + Inbox</title>
+<link rel="stylesheet" href="_tokens.css" />
+</head>
+<body>
+<div class="app">
+  <div class="topnav">
+    <span class="logo">LENS</span>
+    <div class="tabs">
+      <div class="tab active">Timeline</div>
+      <div class="tab">Issues</div>
+      <div class="tab">Suggestions<span class="badge">3</span></div>
+    </div>
+    <span class="spacer"></span>
+    <span class="ind">100 events · 12 projects · last sync 14s ago</span>
+  </div>
+  <div class="filters">
+    <span class="chip active">project: all</span>
+    <span class="chip">tool: claude-code</span>
+    <span class="chip">status: any</span>
+    <span class="chip">last 14d</span>
+  </div>
+  <div class="main">
+    <div class="timeline">
+      <div class="row">
+        <span class="ts">18:52:41</span><span class="tool">claude-code</span>
+        <span class="summary">can you update my mac to the latest version of python?</span>
+        <span class="dur">2h 38m</span><span class="cost">$2.56</span><span class="status partial"></span>
+      </div>
+      <div class="row">
+        <span class="ts">12:08:10</span><span class="tool">claude-code</span>
+        <span class="summary">morning-briefing scheduled task</span>
+        <span class="dur">3m 36s</span><span class="cost">$0.69</span><span class="status success"></span>
+      </div>
+      <div class="row">
+        <span class="ts">12:08:37</span><span class="tool">claude-code</span>
+        <span class="summary">based on what you know about me, what are 3 long-running /goals…</span>
+        <span class="dur">1m 35s</span><span class="cost">$0.47</span><span class="status success"></span>
+      </div>
+      <div class="row">
+        <span class="ts">21:03:05</span><span class="tool">claude-code</span>
+        <span class="summary">morning-briefing scheduled task</span>
+        <span class="dur">2m 16s</span><span class="cost">$0.55</span><span class="status success"></span>
+      </div>
+      <div class="row">
+        <span class="ts">21:03:05</span><span class="tool">claude-code</span>
+        <span class="summary">understdy-weekly-checkin scheduled task</span>
+        <span class="dur">1m 18s</span><span class="cost">$0.40</span><span class="status success"></span>
+      </div>
+      <div class="row">
+        <span class="ts">15:07:49</span><span class="tool">claude-code</span>
+        <span class="summary">morning-briefing scheduled task</span>
+        <span class="dur">3m 00s</span><span class="cost">$0.55</span><span class="status success"></span>
+      </div>
+      <div class="row">
+        <span class="ts">22:38:00</span><span class="tool">claude-code</span>
+        <span class="summary">morning-briefing scheduled task</span>
+        <span class="dur">4h 39m</span><span class="cost">$0.45</span><span class="status partial"></span>
+      </div>
+      <div class="row">
+        <span class="ts">11:02:58</span><span class="tool">claude-code</span>
+        <span class="summary">morning-briefing scheduled task</span>
+        <span class="dur">19m 37s</span><span class="cost">$0.61</span><span class="status partial"></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast">
+    <div class="label">◇ Pattern detected</div>
+    <div class="body">
+      Your morning-briefing has 2 partial runs out of 9 — possible reliability issue
+      (4.7hr May 7, 20min May 6).
+    </div>
+    <div class="btns">
+      <button class="btn-mini">[ Inspect ]</button>
+      <button class="btn-mini">[ Dismiss ]</button>
+    </div>
+    <div class="countdown">auto-dismiss in 12s</div>
+    <div class="countdown-bar"></div>
+  </div>
+</div>
+</body>
+</html>
