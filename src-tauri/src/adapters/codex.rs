@@ -277,7 +277,7 @@ impl CodexAdapter {
         let pricing = self.pricing_snapshot();
         let (cost, cost_source) = match (&model, tokens_in, tokens_out) {
             (Some(m), ti, to) if ti > 0 || to > 0 => (
-                pricing.lookup_cost("openai", m, ti, to),
+                pricing.lookup_cost(infer_provider(m), m, ti, to),
                 Some(CostSource::LogParse),
             ),
             (None, _, _) => {
@@ -536,6 +536,26 @@ fn truncate(s: &str, max: usize) -> String {
         let mut out: String = s.chars().take(max).collect();
         out.push_str("...");
         out
+    }
+}
+
+/// Infer the pricing provider from the model name.
+///
+/// Codex CLI can run models from multiple providers (OpenAI, Anthropic, etc.)
+/// but the session log only records the model name, not the provider. We match
+/// on well-known prefixes so `pricing.lookup_cost` hits the right provider row.
+fn infer_provider(model: &str) -> &'static str {
+    if model.starts_with("claude") {
+        "anthropic"
+    } else if model.starts_with("gpt") {
+        "openai"
+    } else if model.starts_with('o')
+        && model.as_bytes().get(1).is_some_and(|b| b.is_ascii_digit())
+    {
+        // o3, o4-mini, etc.
+        "openai"
+    } else {
+        "openai" // Codex CLI is OpenAI-first; safest fallback
     }
 }
 
@@ -879,5 +899,30 @@ mod tests {
         );
         // But the gen_ai.* tags MUST still be there
         assert!(extra.get("gen_ai.system").is_some());
+    }
+
+    #[test]
+    fn infer_provider_claude_models() {
+        assert_eq!(infer_provider("claude-sonnet-4-6"), "anthropic");
+        assert_eq!(infer_provider("claude-3-opus"), "anthropic");
+        assert_eq!(infer_provider("claude-haiku-4-5"), "anthropic");
+    }
+
+    #[test]
+    fn infer_provider_gpt_models() {
+        assert_eq!(infer_provider("gpt-4o"), "openai");
+        assert_eq!(infer_provider("gpt-5.1-codex"), "openai");
+    }
+
+    #[test]
+    fn infer_provider_o_series_models() {
+        assert_eq!(infer_provider("o3"), "openai");
+        assert_eq!(infer_provider("o4-mini"), "openai");
+    }
+
+    #[test]
+    fn infer_provider_fallback() {
+        assert_eq!(infer_provider("some-unknown-model"), "openai");
+        assert_eq!(infer_provider("mistral-large"), "openai");
     }
 }

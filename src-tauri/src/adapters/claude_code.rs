@@ -879,10 +879,8 @@ mod tests {
     fn control_chars_in_string_dont_kill_parsing() {
         // Real Claude Code logs have lines with raw control chars in strings.
         // strict JSON rejects these; we strip and retry.
-        let lines = format!(
-            r#"{{"type":"user","sessionId":"s1","timestamp":"2026-05-14T17:00:00Z","cwd":"/a","message":{{"role":"user","content":"helloworld"}}}}
-{{"type":"assistant","sessionId":"s1","timestamp":"2026-05-14T17:00:01Z","message":{{"role":"assistant","id":"m1","model":"claude-opus-4-7","usage":{{"input_tokens":100,"output_tokens":50}},"content":[{{"type":"text","text":"reply"}}]}}}}"#
-        );
+        let lines = r#"{"type":"user","sessionId":"s1","timestamp":"2026-05-14T17:00:00Z","cwd":"/a","message":{"role":"user","content":"helloworld"}}
+{"type":"assistant","sessionId":"s1","timestamp":"2026-05-14T17:00:01Z","message":{"role":"assistant","id":"m1","model":"claude-opus-4-7","usage":{"input_tokens":100,"output_tokens":50},"content":[{"type":"text","text":"reply"}]}}"#.to_string();
         // Inject a raw control char (0x01) into the literal — Rust string
         // escapes don't allow it directly; build via bytes.
         let mut bytes = lines.into_bytes();
