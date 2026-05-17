@@ -195,8 +195,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         write_with_old_mtime(&tmp.path().join("a.jsonl"), "{}");
         write_with_old_mtime(&tmp.path().join("b.json"), "{}");
-        let mut config = WalkerConfig::default();
-        config.extensions = vec!["jsonl".into(), "json".into()];
+        let config = WalkerConfig {
+            extensions: vec!["jsonl".into(), "json".into()],
+            ..WalkerConfig::default()
+        };
         let report = walk_candidates(tmp.path(), &config);
         assert_eq!(report.candidates.len(), 2);
     }

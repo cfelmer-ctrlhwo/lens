@@ -876,6 +876,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::useless_format)]
     fn control_chars_in_string_dont_kill_parsing() {
         // Real Claude Code logs have lines with raw control chars in strings.
         // strict JSON rejects these; we strip and retry.

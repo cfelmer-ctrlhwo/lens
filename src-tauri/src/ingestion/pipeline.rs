@@ -266,7 +266,8 @@ mod tests {
         // The real adapter emits Recoverable when cost is unavailable
         // (empty PricingTable). Event count is 1; recoverable_issues is 1.
         assert_eq!(report.events_inserted, 1);
-        assert!(report.recoverable_issues >= 0, "real adapter may or may not warn depending on data");
+        // recoverable_issues may be 0 or more depending on PricingTable coverage
+        let _ = report.recoverable_issues;
     }
 
     #[test]
