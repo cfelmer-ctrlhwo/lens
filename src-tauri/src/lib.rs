@@ -287,10 +287,14 @@ pub fn run() {
             let resolver_for_ingestion = shared_resolver.clone();
             let pricing_for_ingestion = shared_pricing.clone();
 
-            // Spawn backfill in a background thread. spawn_blocking is the
-            // right call: backfill() is synchronous (locks the Mutex around
-            // each file's storage write), so it must NOT run on the tokio
+            // Spawn backfill + watch in a background thread. spawn_blocking is
+            // the right call: both are synchronous (lock the Mutex around each
+            // file's storage write) so they must NOT run on the tokio
             // single-threaded executor that the UI also uses.
+            //
+            // After backfill completes, the same thread transitions into watch
+            // mode, which blocks indefinitely (processing fs events as they
+            // arrive). The watcher lives for the duration of the Lens app.
             tauri::async_runtime::spawn_blocking(move || {
                 use adapters::claude_code::ClaudeCodeAdapter;
                 use adapters::codex::CodexAdapter;
@@ -313,6 +317,7 @@ pub fn run() {
                     PipelineConfig::defaults_for_claude_code_and_codex(),
                 );
 
+                // Phase 1: backfill existing files
                 eprintln!("[lens] Starting backfill of ~/.claude/projects and ~/.codex/sessions...");
                 let started = std::time::Instant::now();
                 match pipeline.backfill() {
@@ -330,9 +335,6 @@ pub fn run() {
                             report.recoverable_issues,
                             report.fatal_issues,
                         );
-                        // Notify the React frontend so it can refetch the
-                        // timeline + counters without waiting for the next
-                        // 2s app-status poll. Payload mirrors BackfillReport.
                         let payload = serde_json::json!({
                             "duration_s": duration_s,
                             "files_scanned": report.files_scanned,
@@ -350,7 +352,25 @@ pub fn run() {
                             "lens:backfill-error",
                             serde_json::json!({ "error": e.to_string() }),
                         );
+                        // Still try to start watch mode even if backfill fails
                     }
+                }
+
+                // Phase 2: live watch mode — blocks forever, processing new
+                // files as they appear. The callback emits a Tauri event so the
+                // React frontend can refresh without polling.
+                let watch_handle = app_handle.clone();
+                eprintln!("[lens] Starting live filesystem watch mode...");
+                match pipeline.watch(move |event_id, project, tool| {
+                    let payload = serde_json::json!({
+                        "event_id": event_id,
+                        "project": project,
+                        "tool": tool,
+                    });
+                    let _ = watch_handle.emit("lens:watch-event", payload);
+                }) {
+                    Ok(()) => eprintln!("[lens] Watch mode exited cleanly"),
+                    Err(e) => eprintln!("[lens] Watch mode error: {}", e),
                 }
             });
 
